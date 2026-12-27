@@ -11,32 +11,49 @@ if (!token || token.length < 32) {
   process.exit(1);
 }
 
-const server = http.createServer(async (req, res) => {
+const httpServer = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+
   if (url.pathname === "/healthz" && req.method === "GET") {
     res.writeHead(200, { "content-type": "application/json" });
     res.end(JSON.stringify({ ok: true, service: "bloodshot-mcp-studio" }));
     return;
   }
+
   if (url.pathname !== "/mcp") {
     res.writeHead(404, { "content-type": "application/json" });
     res.end(JSON.stringify({ error: "Not found" }));
     return;
   }
+
   if (!isAuthorized(req.headers.authorization, token)) {
-    res.writeHead(401, { "content-type": "application/json", "www-authenticate": 'Bearer realm="Bloodshot MCP"' });
+    res.writeHead(401, {
+      "content-type": "application/json",
+      "www-authenticate": 'Bearer realm="Bloodshot MCP"'
+    });
     res.end(JSON.stringify({ error: "Unauthorized" }));
     return;
   }
+
   if (!["GET", "POST", "DELETE"].includes(req.method ?? "")) {
     res.writeHead(405, { allow: "GET, POST, DELETE" });
     res.end();
     return;
   }
+
   try {
-    const mcp = new McpServer({ name: "bloodshot-mcp-studio", version: "0.1.0" }, {
-      instructions: "Operate the official Bloodshot CLI in the configured checkout. Discover with bloodshot_status, list_films and catalog_search. Do not claim work succeeded unless a tool confirms it. Rendering consumes compute and writes files; only render when explicitly requested. Output paths are restricted to target/."
-    });
+    const mcp = new McpServer(
+      { name: "bloodshot-mcp-studio", version: "0.1.0" },
+      {
+        instructions: [
+          "Operate the official Bloodshot CLI in the configured checkout.",
+          "Discover films and API capabilities before making changes.",
+          "Do not claim a build, verification, or render succeeded unless the tool confirms it.",
+          "Rendering consumes compute and writes files; only render when the user explicitly asks.",
+          "All output paths are restricted to Bloodshot's target/ directory."
+        ].join(" ")
+      }
+    );
     registerTools(mcp);
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
     await mcp.connect(transport);
@@ -49,4 +66,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
 });
-server.listen(port, "0..0.0", () => console.log(`Bloodshot MCP Studio listening on port ${port}`));
+
+httpServer.listen(port, "0.0.0.0", () => {
+  console.log(`Bloodshot MCP Studio listening on 0.0.0.0:${port}`);
+});
