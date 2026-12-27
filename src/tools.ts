@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import fs from "node:fs";
@@ -7,18 +8,32 @@ import { resolveTargetPath, safeFilmName, safeFrame, safeTargetPath } from "./se
 
 const result = (text: string) => ({ content: [{ type: "text" as const, text }] });
 
+function runFilmBinary(binary: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(binary, args, { cwd: bloodshotRoot(), shell: false, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "", stderr = "";
+    child.stdout.on("data", (b: Buffer) => { stdout = (stdout + b.toString("utf8")).slice(-500_000); });
+    child.stderr.on("data", (b: Buffer) => { stderr = (stderr + b.toString("utf8")).slice(-200_000); });
+    child.on("error", reject);
+    child.on("close", code => {
+      if (code === 0) resolve([stdout.trim(), stderr.trim()].filter(Boolean).join("\n\n") || "Command completed.");
+      else reject(new Error(stderr.trim() || stdout.trim() || `Film executable exited with code ${code}.`));
+    });
+  });
+}
+
 export function registerTools(server: McpServer) {
   server.registerTool("bloodshot_status", {
-    description: "Check if the Bloodshot source checkout is installed in this Codespace.",
+    description: "Check whether the Bloodshot source checkout and CLI launcher are installed.",
     inputSchema: {}
   }, async () => result(JSON.stringify({
     installed: isBloodshotInstalled(),
     checkout: bloodshotRoot(),
-    expectedLauncher: path.join(bloodshotRoot(), "scripts", "bloodshot")
+    launcher: path.join(bloodshotRoot(), "scripts", "bloodshot")
   }, null, 2)));
 
   server.registerTool("bloodshot_help", {
-    description: "Show the official Bloodshot CLI help. Read-only.",
+    description: "Show official Bloodshot CLI help. Read-only.",
     inputSchema: {}
   }, async () => result(await runBloodshot(["help"])));
 
@@ -36,12 +51,12 @@ export function registerTools(server: McpServer) {
   }, async ({ query, limit }) => result(await runBloodshot(["catalog", query, "--limit", String(limit), "--json"])));
 
   server.registerTool("bloodshot_probe", {
-    description: "Inspect Bloodshot's available runtime capabilities and environment. Read-only.",
+    description: "Inspect Bloodshot runtime capabilities and environment. Read-only.",
     inputSchema: {}
   }, async () => result(await runBloodshot(["probe", "--json"])));
 
   server.registerTool("verify_film", {
-    description: "Build if needed and run Bloodshot's deterministic CPU verification checks for a film.",
+    description: "Compile if needed and run Bloodshot's deterministic verification checks for a film.",
     inputSchema: { film: z.string().min(1).max(64) }
   }, async ({ film }) => result(await runBloodshot(["verify", safeFilmName(film)], 10 * 60_000)));
 
@@ -51,25 +66,17 @@ export function registerTools(server: McpServer) {
   }, async ({ film }) => result(await runBloodshot(["build", safeFilmName(film)], 15 * 60_000)));
 
   server.registerTool("inspect_film_parameters", {
-    description: "Read the live parameter JSON from a previously built film executable.",
+    description: "Read live parameter JSON from a previously built film executable.",
     inputSchema: { film: z.string().min(1).max(64) }
   }, async ({ film }) => {
     const name = safeFilmName(film);
     const binary = path.join(bloodshotRoot(), "target", name);
     if (!fs.existsSync(binary)) throw new Error(`Film executable not found: target/${name}. Run build_film first.`);
-    return result(await new Promise<string>((resolve, reject) => {
-      const { spawn } = requireSpawn();
-      const child = spawn(binary, ["--params", "--json"], { cwd: bloodshotRoot(), shell: false });
-      let out = "", err = "";
-      child.stdout.on("data", (b: Buffer) => out = (out + b.toString()).slice(-500000));
-      child.stderr.on("data", (b: Buffer) => err = (err + b.toString()).slice(-100000));
-      child.on("error", reject);
-      child.on("close", code => code === 0 ? resolve(out || "No parameters returned.") : reject(new Error(err || `Film exited ${code}`)));
-    }));
+    return result(await runFilmBinary(binary, ["--params", "--json"]));
   });
 
   server.registerTool("render_film", {
-    description: "Render a complete Bloodshot film to an MP4 inside target/. Only call when the user explicitly requests rendering; this can be compute-intensive.",
+    description: "Render a complete Bloodshot film to a video file inside target/. Only call when the user explicitly requests rendering.",
     inputSchema: {
       film: z.string().min(1).max(64),
       output: z.string().default("target/mcp-render.mp4"),
@@ -81,11 +88,15 @@ export function registerTools(server: McpServer) {
     await runBloodshot(["render", name, out], timeout_minutes * 60_000);
     const full = resolveTargetPath(bloodshotRoot(), out);
     const exists = fs.existsSync(full);
-    return result(JSON.stringify({ completed: true, output: full, exists, bytes: exists ? fs.statSync(full).size : null }, null, 2));
+    return result(JSON.stringify({
+      completed: exists,
+      output: full,
+      bytes: exists ? fs.statSync(full).size : null
+    }, null, 2));
   });
 
   server.registerTool("render_still", {
-    description: "Render one still frame from a built film. Writes only under target/.",
+    description: "Render one still frame from a built film. Writes only inside target/.",
     inputSchema: {
       film: z.string().min(1).max(64),
       frame: z.string().default("f57"),
@@ -97,21 +108,13 @@ export function registerTools(server: McpServer) {
     const out = safeTargetPath(output);
     const binary = path.join(bloodshotRoot(), "target", name);
     if (!fs.existsSync(binary)) throw new Error(`Film executable not found: target/${name}. Run build_film first.`);
-    await new Promise<void>((resolve, reject) => {
-      const { spawn } = requireSpawn();
-      const child = spawn(binary, ["--still", out, "--at", at], { cwd: bloodshotRoot(), shell: false });
-      let err = "";
-      child.stderr.on("data", (b: Buffer) => err = (err + b.toString()).slice(-100000));
-      child.on("error", reject);
-      child.on("close", code => code === 0 ? resolve() : reject(new Error(err || `Film exited ${code}`)));
-    });
+    await runFilmBinary(binary, ["--still", out, "--at", at]);
     const full = resolveTargetPath(bloodshotRoot(), out);
-    return result(JSON.stringify({ completed: fs.existsSync(full), output: full, bytes: fs.existsSync(full) ? fs.statSync(full).size : null }, null, 2));
+    const exists = fs.existsSync(full);
+    return result(JSON.stringify({
+      completed: exists,
+      output: full,
+      bytes: exists ? fs.statSync(full).size : null
+    }, null, 2));
   });
 }
-
-function requireSpawn() {
-  // Keep child_process isolated from tool argument handling; all invocations use shell:false.
-  return { spawn: (globalThis as any).__bloodshotSpawn ?? (awaitlessSpawn) };
-}
-import { spawn as awaitlessSpawn } from "node:child_process";
