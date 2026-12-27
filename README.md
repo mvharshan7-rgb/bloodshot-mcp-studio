@@ -58,9 +58,13 @@ Then test a small film:
 ./scripts/bloodshot verify copper_relay
 ```
 
-## ChatGPT connection
+## ChatGPT connection and account availability
 
-If custom remote MCP connections are enabled for your ChatGPT account/workspace, add a custom MCP server using the forwarded HTTPS URL ending in `/mcp`. Configure the connection's supported bearer-token authentication with the value of `MCP_AUTH_TOKEN`. Keep the Codespaces port private until authentication and client compatibility have been confirmed.
+ChatGPT's current Help Center says custom MCP server connections on ChatGPT web are available to Business and Enterprise/Edu workspaces, subject to workspace permissions. They are not currently listed as available on the Free plan. Check the current Help Center before planning the final connection: https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt
+
+This first build uses a static bearer token as a simple authentication gate for development and MCP Inspector testing. OpenAI's developer guidance recommends OAuth 2.1 (including supported client registration options) for authenticated ChatGPT plugin integrations. Therefore, treat the bearer-token endpoint as a development integration until the target ChatGPT connection flow confirms it accepts this auth mode; an OAuth authorization server may be required for a production ChatGPT connection.
+
+When testing from an external remote MCP client, a GitHub Codespaces port must be reachable by that client. Keep it Private for local/browser testing; only change it to Public after you understand that anyone can reach the endpoint URL. The MCP route still checks the bearer token, but the public health endpoint intentionally returns basic service status only.
 
 ## Hosting limitations
 
