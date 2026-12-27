@@ -22,9 +22,9 @@ export function safeFrame(value: string): string {
 
 export function safeTargetPath(value: string): string {
   const normalized = value.replaceAll("\\", "/");
-  if (normalized.startsWith("/") || normalized.split("/").some(p => p === "..") ||
-      !(normalized === "target" || normalized.startsWith("target/"))) {
-    throw new Error("Output path must stay inside Bloodshot's target/ directory.");
+  if (!/^target\/[a-zA-Z0-9._/-]{1,180}$/.test(normalized) ||
+      normalized.split("/").some(part => part === ".." || part === "." || part === "")) {
+    throw new Error("Output path must be a simple relative path inside Bloodshot's target/ directory.");
   }
   return normalized;
 }
