@@ -16,7 +16,10 @@ export async function runBloodshot(args: string[], timeoutMs = defaultTimeout): 
   }
   return new Promise((resolve, reject) => {
     const child = spawn(launcher, args, {
-      cwd: root, shell: false, stdio: ["ignore", "pipe", "pipe"], env: process.env
+      cwd: root, shell: false, stdio: ["ignore", "pipe", "pipe"], env: {
+        ...process.env,
+        WGPU_HOME: process.env.WGPU_HOME ?? path.join(process.env.HOME ?? "", ".local/opt/wgpu-29")
+      }
     });
     let stdout = "", stderr = "", settled = false;
     const timer = setTimeout(() => {
